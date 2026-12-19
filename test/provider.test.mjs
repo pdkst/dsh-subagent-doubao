@@ -87,7 +87,7 @@ test('真实子进程：把 prompt 写入 stdin，并把 CLI 最终答复映射�
       '--model', 'seed-2-2-preview',
       '--effort', 'high',
       '--permission-mode', 'ask_risky',
-      '--output-format', 'json',
+      '--output-format', 'stream-json',
       '--extra', 'value',
     ])
     await run.dispose()

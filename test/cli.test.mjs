@@ -27,7 +27,7 @@ test('组装 CLI 参数：提示词走 stdin，-C 指向调用方工作目录', 
     '--permission-mode',
     'ask_risky',
     '--output-format',
-    'json',
+    'stream-json',
     '--foo',
     'bar',
   ])
@@ -43,7 +43,7 @@ test('显式留空模型和 effort 时只带必需参数', () => {
     '--permission-mode',
     'always_allow',
     '--output-format',
-    'json',
+    'stream-json',
   ])
 })
 

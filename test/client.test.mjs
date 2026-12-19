@@ -246,18 +246,25 @@ test('apply 注册 settings.section「豆包子智能体」，并在 effect 释�
     effect(fn) { effects.push(fn()) },
   }
   mod.apply(ctx)
-  assert.equal(registered.length, 1)
-  const { options, component } = registered[0]
-  assert.equal(options.name, 'settings.section')
+  assert.equal(registered.length, 2)
+  const settings = registered.find(item => item.options.name === 'settings.section')
+  const toolview = registered.find(item => item.options.name === 'tool.call.toolview')
+  assert.ok(settings)
+  assert.ok(toolview)
+  const { options, component } = settings
   assert.equal(options.id, 'dsh-subagent-doubao')
   assert.equal(options.order, 38)
   assert.equal(options.label(), '豆包子智能体')
   assert.equal(component, mod.DoubaoConfigSection)
+  assert.equal(toolview.options.key, 'subagent_doubao')
+  assert.equal(toolview.component, mod.DoubaoSubagentToolView)
   const injected = options.inject()
   assert.equal(injected.getForms(), undefined)
   assert.equal(typeof effects[0], 'function')
+  assert.equal(typeof effects[1], 'function')
   effects[0]()
-  assert.deepEqual(handles, ['disposed'])
+  effects[1]()
+  assert.deepEqual(handles, ['disposed', 'disposed'])
 })
 
 test('configForms 晚到时轮询等待，命名空间 include:dsh-subagent-doubao 就绪后渲染表单', async () => {
@@ -270,7 +277,7 @@ test('configForms 晚到时轮询等待，命名空间 include:dsh-subagent-doub
     slots: {
       inject(_slot, callback) { return callback() },
       register(options, component) {
-        ctx.registered = { options, component }
+        if (options.name === 'settings.section') ctx.registered = { options, component }
         return () => {}
       },
     },
@@ -313,7 +320,7 @@ test('命名空间尚未被 Host 提供时显示诊断信息而不是崩溃', ()
     slots: {
       inject(_slot, callback) { return callback() },
       register(options, component) {
-        ctx.registered = { options, component }
+        if (options.name === 'settings.section') ctx.registered = { options, component }
         return () => {}
       },
     },
@@ -527,7 +534,7 @@ test('卸载入口组件时清理轮询定时器与 whileServed 订阅', async (
     slots: {
       inject(_slot, callback) { return callback() },
       register(options, component) {
-        ctx.registered = { options, component }
+        if (options.name === 'settings.section') ctx.registered = { options, component }
         return () => {}
       },
     },
@@ -562,7 +569,7 @@ test('卸载入口组件时清理轮询定时器与 whileServed 订阅', async (
     slots: {
       inject(_slot, callback) { return callback() },
       register(options, component) {
-        ctx2.registered = { options, component }
+        if (options.name === 'settings.section') ctx2.registered = { options, component }
         return () => {}
       },
     },
@@ -815,4 +822,150 @@ test('buildModelOptions：固定空选项、CLI 默认标记与未知当前值�
 
   const emptyCurrent = JSON.parse(JSON.stringify(mod.buildModelOptions('', { models: [] })))
   assert.deepEqual(emptyCurrent.map(item => item.value), [''])
+})
+
+// ===== 调用链（trace）工具卡片与查询辅助 =====
+
+import { fnv1aHash as hostFnv1aHash } from '../lib/trace.js'
+
+const SAMPLE_RUN = {
+  id: 'run-1',
+  label: '读取文件',
+  cwd: '/work/a',
+  model: 'seed-2-2-preview',
+  effort: 'high',
+  status: 'completed',
+  sessionId: 'fake-session',
+  startedAt: 1000,
+  endedAt: 2500,
+  durationMs: 1500,
+  promptPreview: '帮我读文件',
+  finalText: '完成',
+  events: [
+    { kind: 'assistant', id: 'm1', text: '我先读取文件。' },
+    { kind: 'tool', id: 'c1', name: 'read_file', input: '{\n  "path": "a.txt"\n}', result: { isError: false, text: 'hello' }, status: 'completed' },
+    { kind: 'tool', id: 'c2', name: 'bash', input: '{\n  "command": "ls"\n}', result: { isError: true, text: 'boom' }, status: 'failed' },
+  ],
+}
+
+function createTraceFetch() {
+  return createFetchMock(async (url) => {
+    if (url.includes(`${'/plugin/dsh-subagent-doubao/runs'}/run-1`)) {
+      return createJsonResponse({ ok: true, run: SAMPLE_RUN })
+    }
+    if (url.includes('/plugin/dsh-subagent-doubao/runs?')) {
+      return createJsonResponse({ ok: true, runs: [{ ...SAMPLE_RUN, toolCount: 2 }] })
+    }
+    return createJsonResponse({ ok: true, runs: [] })
+  })
+}
+
+test('调用链辅助函数：哈希与 Host 一致、参数读取、查询拼接与就近匹配', async () => {
+  const harness = createReactHarness()
+  const mod = loadClientModule(harness.React)
+  assert.equal(mod.fnv1aHash('帮我读文件'), hostFnv1aHash('帮我读文件'))
+  assert.equal(mod.readArg({ args: { text: key => (key === 'description' ? '描述' : undefined) } }, 'description'), '描述')
+  assert.equal(mod.readArg({ argsRaw: JSON.stringify({ prompt: 'P', description: 'D' }) }, 'prompt'), 'P')
+  assert.equal(mod.readArg({}, 'prompt'), '')
+  assert.equal(mod.formatDuration(500), '500ms')
+  assert.equal(mod.formatDuration(1500), '1.5s')
+  assert.equal(mod.formatDuration(65_000), '1m 5s')
+  const query = mod.buildRunsQuery({ label: '读取 文件', cwd: '/work/a', promptHash: '', limit: 5 })
+  assert.equal(query, '/plugin/dsh-subagent-doubao/runs?label=%E8%AF%BB%E5%8F%96%20%E6%96%87%E4%BB%B6&cwd=%2Fwork%2Fa&limit=5')
+  const nearest = mod.pickNearestRun([
+    { id: 'old', startedAt: 1000 },
+    { id: 'near', startedAt: 1950 },
+    { id: 'new', startedAt: 5000 },
+  ], 2000)
+  assert.equal(nearest.id, 'near')
+
+  // 第一步精确查询为空时，自动放宽到 label + cwd
+  const fetchMock = createFetchMock(async (url) => {
+    if (url.includes('promptHash=')) return createJsonResponse({ ok: true, runs: [] })
+    return createJsonResponse({ ok: true, runs: [{ id: 'run-9', startedAt: 1900 }] })
+  })
+  const mod2 = loadClientModule(harness.React, { fetch: fetchMock })
+  const found = await mod2.findRunForCall({ label: 'L', cwd: '/w', promptHash: 'abcd1234' }, 2000)
+  assert.equal(found.id, 'run-9')
+  assert.equal(fetchMock.calls.length, 2)
+  assert.match(fetchMock.calls[0].url, /promptHash=abcd1234/)
+  assert.doesNotMatch(fetchMock.calls[1].url, /promptHash=/)
+})
+
+test('TraceTimeline 渲染助手文本、工具入参/输出与错误状态', () => {
+  const harness = createReactHarness()
+  const mod = loadClientModule(harness.React)
+  const tree = mod.TraceTimeline({ run: SAMPLE_RUN })
+  const text = textOf(tree)
+  assert.match(text, /已完成/)
+  assert.match(text, /模型 seed-2-2-preview/)
+  assert.match(text, /工具 2 次/)
+  assert.match(text, /我先读取文件。/)
+  assert.match(text, /read_file/)
+  assert.match(text, /a\.txt/)
+  assert.match(text, /hello/)
+  assert.match(text, /bash/)
+  assert.match(text, /错误输出/)
+  assert.match(text, /boom/)
+  assert.equal(findNode(tree, node => node.props && node.props.open !== undefined), undefined)
+})
+
+test('subagent_doubao 工具卡片：加载调用链并点击展开时间线', async () => {
+  const harness = createReactHarness()
+  const mod = loadClientModule(harness.React, { fetch: createTraceFetch() })
+  const block = {
+    callId: 'call-xyz',
+    time: 1200,
+    isError: false,
+    args: {
+      text(key) {
+        if (key === 'description') return '读取文件'
+        if (key === 'prompt') return '帮我读文件'
+        return undefined
+      },
+    },
+  }
+  harness.mount(mod.DoubaoSubagentToolView, { phase: 'result', block, cwd: '/work/a' })
+  await flush(20)
+  let tree = harness.getTree()
+  let text = textOf(tree)
+  assert.match(text, /豆包子智能体/)
+  assert.match(text, /读取文件/)
+  assert.match(text, /已完成 · 2 个工具/)
+  assert.match(text, /查看调用链/)
+  assert.doesNotMatch(text, /read_file/)
+
+  const row = findNode(tree, node => node.props && node.props.role === 'button')
+  assert.ok(row)
+  row.props.onClick()
+  await flush(20)
+  tree = harness.getTree()
+  text = textOf(tree)
+  assert.match(text, /收起调用链/)
+  assert.match(text, /read_file/)
+  assert.match(text, /hello/)
+  assert.match(text, /boom/)
+  harness.unmount()
+})
+
+test('subagent_doubao 工具卡片：查不到记录时给出说明而不是一直加载', async () => {
+  const harness = createReactHarness()
+  const fetchMock = createFetchMock(async () => createJsonResponse({ ok: true, runs: [] }))
+  const mod = loadClientModule(harness.React, { fetch: fetchMock })
+  const block = {
+    callId: 'call-none',
+    time: 1000,
+    isError: false,
+    args: { text: key => (key === 'description' ? '无记录任务' : key === 'prompt' ? 'hi' : undefined) },
+  }
+  harness.mount(mod.DoubaoSubagentToolView, { phase: 'result', block, cwd: '/work/a' })
+  await flush(20)
+  let tree = harness.getTree()
+  assert.match(textOf(tree), /无记录任务/)
+  const row = findNode(tree, node => node.props && node.props.role === 'button')
+  row.props.onClick()
+  await flush(20)
+  tree = harness.getTree()
+  assert.match(textOf(tree), /未找到调用链记录/)
+  harness.unmount()
 })

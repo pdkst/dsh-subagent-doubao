@@ -111,6 +111,57 @@ if (isModelList) {
   process.stderr.write('stderr-last-line\n')
 } else if (mode === 'empty') {
   process.exitCode = 0
+} else if (mode === 'stream-tools') {
+  const emit = object => process.stdout.write(JSON.stringify(object) + '\n')
+  emit({ type: 'system', subtype: 'init', session_id: 'fake-session' })
+  emit({ type: 'stream_event', session_id: 'fake-session', message_id: 'm1', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '我先读取文件' } } })
+  emit({ type: 'assistant', session_id: 'fake-session', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: '我先读取文件，然后运行命令。' }] } })
+  emit({
+    type: 'assistant',
+    session_id: 'fake-session',
+    message: {
+      id: 'm1:tool_use:call-1',
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call-1', name: 'read_file', input: { path: '/tmp/a.txt' }, input_status: 'available' }],
+    },
+  })
+  emit({
+    type: 'user',
+    session_id: 'fake-session',
+    message: {
+      id: 'm1:tool_result:call-1',
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'call-1', is_error: false, content: [{ type: 'text', text: 'hello' }], content_status: 'available' }],
+    },
+  })
+  emit({
+    type: 'assistant',
+    session_id: 'fake-session',
+    message: {
+      id: 'm1:tool_use:call-2',
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call-2', name: 'bash', input: { command: 'ls' }, input_status: 'available' }],
+    },
+  })
+  emit({
+    type: 'user',
+    session_id: 'fake-session',
+    message: {
+      id: 'm1:tool_result:call-2',
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'call-2', is_error: true, content: [{ type: 'text', text: 'boom' }], content_status: 'available' }],
+    },
+  })
+  emit({ type: 'assistant', session_id: 'fake-session', message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: '完成。' }] } })
+  emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    session_id: 'fake-session',
+    result: { type: 'text', content: '完成。' },
+    log_id: 'log-1',
+    message_id: 'm2',
+  })
 } else if (mode === 'blocks') {
   process.stdout.write(JSON.stringify({
     type: 'result',
