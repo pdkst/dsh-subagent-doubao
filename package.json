@@ -5,6 +5,14 @@
   "description": "让 DeepSeek Harness 通过 subagent_doubao 把独立任务委派给本机豆包 CLI（doubao）。",
   "author": "pdkst.zhang",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pdkst/dsh-subagent-doubao.git"
+  },
+  "homepage": "https://github.com/pdkst/dsh-subagent-doubao#readme",
+  "bugs": {
+    "url": "https://github.com/pdkst/dsh-subagent-doubao/issues"
+  },
   "type": "module",
   "main": "lib/index.js",
   "exports": {
