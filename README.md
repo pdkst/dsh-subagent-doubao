@@ -19,18 +19,18 @@ doubao model list --json | head -c 200
 
 ## 安装
 
-在工作区把本目录作为本地 bundle 安装到当前 profile：
+从 GitHub 安装到 `web` profile：
 
 ```bash
-dsh plugin --profile desktop add link:/path/to/dsh-subagent-doubao
+dsh plugin --profile web add github:pdkst/dsh-subagent-doubao
 ```
 
-也可以在 DSH 的 **插件（Plugins）→ 添加插件 → 本地目录** 里选择本目录。安装完成后，在插件列表能看到「豆包子智能体」；新会话的可用工具里会出现 `subagent_doubao`。若通过命令行安装，按 DSH 提示重启或重新加载 profile。
+也可以在 DSH 的 **插件（Plugins）→ 添加插件 → 本地目录** 里选择本目录进行本地开发安装。安装完成后，在插件列表能看到「豆包子智能体」；新会话的可用工具里会出现 `subagent_doubao`。若通过命令行安装，按 DSH 提示重启或重新加载 profile。
 
 卸载：
 
 ```bash
-dsh plugin --profile desktop remove dsh-subagent-doubao
+dsh plugin --profile web remove dsh-subagent-doubao
 ```
 
 ## DeepSeek 怎么调用
