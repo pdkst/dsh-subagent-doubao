@@ -19,37 +19,44 @@ doubao model list --json | head -c 200
 
 ## 安装
 
-DSH 可以同时有多个 profile（例如 `web`、`desktop`），请安装到实际使用的那个。`dsh plugin --profile <profile> ...` 会在 `~/.dsh/profiles/<profile>` 里执行 `pnpm`，并把新安装的插件自动写入该 profile 的 `dsh.profile.bundles`（`desktop` profile 由桌面端独占管理：需先用桌面端初始化并完全退出桌面端后再执行命令，日常也可直接在桌面端的插件页安装）。
+DSH 可以同时有多个 profile（例如 `web`、`desktop`、`tui`），请安装到实际使用的那个。`dsh plugin --profile <profile> ...` 会把参数原样转发给该 profile 目录（`~/.dsh/profiles/<profile>`）里的 `pnpm`；该 profile 尚未初始化时会先按模板初始化。安装成功后，如果新包声明了 `dsh.bundle`（本插件已声明），DSH 会把包名自动写入该 profile `package.json` 的 `dsh.profile.bundles`，并校验其 `engines.dsh` 兼容性（不兼容会拒绝安装）。`desktop` profile 由桌面端独占管理：需先用桌面端初始化并完全退出桌面端后再执行命令，日常也可直接在桌面端的插件页安装。
 
 ### 从 GitHub 安装
 
 ```bash
-dsh plugin --profile web add github:pdkst/dsh-subagent-doubao
+dsh plugin --profile <profile> add github:pdkst/dsh-subagent-doubao
 ```
 
-换成桌面端就是 `--profile desktop`；其它自定义 profile 同理。
+把 `<profile>` 换成实际使用的 profile，例如 `--profile web`、`--profile desktop`；其它自定义 profile 同理。
 
-### 本地开发目录安装
+### 本地开发目录安装（link:）
 
 在仓库目录（本插件源码）里开发时，用 `link:` 把本地目录链接进 profile，改动源码后无需重新安装：
 
 ```bash
-dsh plugin --profile desktop add link:/Users/zhanglu/projects/dsh-subagent-doubao
+cd <仓库绝对路径>
+dsh plugin --profile <profile> add "link:$PWD"
 ```
 
-这会在 profile 的 `package.json` 里写入 `"dsh-subagent-doubao": "link:/Users/zhanglu/projects/dsh-subagent-doubao"`，并让 `node_modules/dsh-subagent-doubao` 软链到本地仓库目录。也可以等价地在 DSH 的 **插件（Plugins）→ 添加插件 → 本地目录** 里选择本目录。
+`$PWD` 由 shell 展开为仓库的绝对路径，请不要照抄别人的本机路径；也可以在仓库目录里执行 `dsh plugin --profile <profile> add link:.`（插件管理器会把相对路径按当前目录解析为绝对路径）。这会在 profile 的 `package.json` 里写入 `"dsh-subagent-doubao": "link:<仓库绝对路径>"`，并让 `node_modules/dsh-subagent-doubao` 软链到本地仓库目录。
 
-安装完成后，在插件列表能看到「豆包子智能体」；新会话的可用工具里会出现 `subagent_doubao`。在 profile 的 `cordis.patch.yml` 中可以用插件行 id `dsh-subagent-doubao` 覆盖配置（见下文「配置」）。安装、卸载或更新插件代码后，需要重启 / 重新加载对应的 DSH profile（桌面端重启 DSH，`dsh web` 重新启动）才会生效。
+### 桌面端插件页安装
+
+也可以不敲命令：打开桌面端 **插件 → 添加插件 → 安装第三方插件**，在「包名或地址」里填入 `github:pdkst/dsh-subagent-doubao` 或本地插件目录的绝对路径，点击「安装」；插件页同样会写入该 profile 的依赖与 `dsh.profile.bundles`，并在需要重启时给出提示。
+
+### 安装后确认与生效时机
+
+安装完成后，在插件列表能看到「豆包子智能体」；新会话的可用工具里会出现 `subagent_doubao`。可以在 `~/.dsh/profiles/<profile>/package.json` 的 `dependencies` 和 `dsh.profile.bundles` 里确认安装结果；在 profile 的 `cordis.patch.yml` 中可以用插件行 id `dsh-subagent-doubao` 覆盖配置（见下文「配置」）。安装、卸载或更新插件（包括更新本地源码或切换 `link:` 目录）后，需要重启 / 重新加载对应的 DSH profile 才会生效：桌面端重启 DSH（或按插件页提示重启），`dsh web` 停止后重新启动。设置页里的配置修改按「配置」一节即时生效，不受此限制。
 
 ### 卸载
 
-`--profile` 与安装时保持一致（同样会从该 profile 的 `dsh.profile.bundles` 中移除）：
+`--profile` 与安装时保持一致：
 
 ```bash
-dsh plugin --profile web remove dsh-subagent-doubao
+dsh plugin --profile <profile> remove dsh-subagent-doubao
 ```
 
-桌面端也可以在插件页直接移除本插件。
+卸载会移除该 profile 的依赖，并把 `dsh-subagent-doubao` 从该 profile 的 `dsh.profile.bundles` 中同步移除；`link:` 安装同样用这条命令卸载，不会删除本地仓库目录。卸载后同样需要重启 / 重新加载对应的 DSH profile。桌面端也可以在插件页本插件条目上点击「卸载」。
 
 ## DeepSeek 怎么调用
 
