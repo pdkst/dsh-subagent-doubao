@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Doubao subagent",
+    "description": "Lets DeepSeek delegate a self-contained task through the subagent_doubao tool to the locally signed-in Doubao CLI (doubao). Doubao works autonomously in the caller's directory and returns its final answer; it does not see this conversation or use DSH tools."
+  }
+}

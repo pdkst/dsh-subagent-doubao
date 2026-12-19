@@ -1,0 +1,42 @@
+{
+  "name": "dsh-subagent-doubao",
+  "version": "0.1.0",
+  "private": true,
+  "description": "让 DeepSeek Harness 通过 subagent_doubao 把独立任务委派给本机豆包 CLI（doubao）。",
+  "author": "pdkst.zhang",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "README.md",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check lib/index.js && node --check lib/config.js && node --check lib/cli.js && node --check lib/provider.js"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "doubao",
+    "subagent"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "豆包子智能体",
+    "description": "让 DeepSeek 通过 subagent_doubao 工具把独立任务委派给本机已登录的豆包 CLI（doubao）。豆包在调用方的工作目录中自主执行并返回最终答复；它看不到当前对话，也不调用 DSH 工具。"
+  }
+}
