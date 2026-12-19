@@ -19,15 +19,17 @@ doubao model list --json | head -c 200
 
 ## 安装
 
-从 GitHub 安装到 `web` profile：
+从 GitHub 安装到实际使用的 DSH profile：
 
 ```bash
 dsh plugin --profile web add github:pdkst/dsh-subagent-doubao
 ```
 
+DSH 可以同时有多个 profile（例如 `web`、`desktop`），请安装到实际使用的那个：上面以 `web` 为例，桌面端改用 `--profile desktop` 即可。
+
 也可以在 DSH 的 **插件（Plugins）→ 添加插件 → 本地目录** 里选择本目录进行本地开发安装。安装完成后，在插件列表能看到「豆包子智能体」；新会话的可用工具里会出现 `subagent_doubao`。若通过命令行安装，按 DSH 提示重启或重新加载 profile。
 
-卸载：
+卸载（`--profile` 与安装时保持一致）：
 
 ```bash
 dsh plugin --profile web remove dsh-subagent-doubao
