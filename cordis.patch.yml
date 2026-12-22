@@ -1,16 +1,12 @@
 # 插入豆包子智能体的 Host 组件：
 #   1. 注册名为 doubao 的 SubagentProvider（实际调用本机 `doubao -p -`）；
-#   2. 挂载官方 dsh-tool-subagent，把它暴露成模型工具 `subagent_doubao`。
+#   2. 插件自己注册模型工具 `subagent_doubao`（见 lib/tool.js）。
 #
-# 豆包 CLI 是独立进程，能力由 CLI 自己的工具循环负责，因此 maxDepth 采用
-# provider-managed，避免要求 provider 实现宿主侧的深度限制能力。
+# 不再挂官方 dsh-tool-subagent：官方工具走 delivery=parent 的外部 provider，
+# 父会话目录里只会得到不可点击的 external 条目。插件自带的工具改为以
+# delivery=caller 启动，并把每次运行录成真实 one-shot 子会话，使会话面板
+# 「子智能体」分栏里的条目可以点击打开标准只读子会话。
 - insert:
     - id: dsh-subagent-doubao
       name: dsh-subagent-doubao
       config: {}
-    - id: dsh-subagent-doubao-tool
-      name: '@deepseek-ai/dsh-tool-subagent'
-      config:
-        provider: doubao
-        toolName: subagent_doubao
-        maxDepth: provider-managed

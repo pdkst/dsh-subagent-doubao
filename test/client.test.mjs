@@ -824,95 +824,20 @@ test('buildModelOptions：固定空选项、CLI 默认标记与未知当前值�
   assert.deepEqual(emptyCurrent.map(item => item.value), [''])
 })
 
-// ===== 调用链（trace）工具卡片与查询辅助 =====
+// ===== 对话内紧凑工具卡片（不再自定义展开调用链） =====
 
-import { fnv1aHash as hostFnv1aHash } from '../lib/trace.js'
-
-const SAMPLE_RUN = {
-  id: 'run-1',
-  label: '读取文件',
-  cwd: '/work/a',
-  model: 'seed-2-2-preview',
-  effort: 'high',
-  status: 'completed',
-  sessionId: 'fake-session',
-  startedAt: 1000,
-  endedAt: 2500,
-  durationMs: 1500,
-  promptPreview: '帮我读文件',
-  finalText: '完成',
-  events: [
-    { kind: 'assistant', id: 'm1', text: '我先读取文件。' },
-    { kind: 'tool', id: 'c1', name: 'read_file', input: '{\n  "path": "a.txt"\n}', result: { isError: false, text: 'hello' }, status: 'completed' },
-    { kind: 'tool', id: 'c2', name: 'bash', input: '{\n  "command": "ls"\n}', result: { isError: true, text: 'boom' }, status: 'failed' },
-  ],
-}
-
-function createTraceFetch() {
-  return createFetchMock(async (url) => {
-    if (url.includes(`${'/plugin/dsh-subagent-doubao/runs'}/run-1`)) {
-      return createJsonResponse({ ok: true, run: SAMPLE_RUN })
-    }
-    if (url.includes('/plugin/dsh-subagent-doubao/runs?')) {
-      return createJsonResponse({ ok: true, runs: [{ ...SAMPLE_RUN, toolCount: 2 }] })
-    }
-    return createJsonResponse({ ok: true, runs: [] })
-  })
-}
-
-test('调用链辅助函数：哈希与 Host 一致、参数读取、查询拼接与就近匹配', async () => {
+test('readArg 优先懒读器、其次原始 JSON 兜底', () => {
   const harness = createReactHarness()
   const mod = loadClientModule(harness.React)
-  assert.equal(mod.fnv1aHash('帮我读文件'), hostFnv1aHash('帮我读文件'))
   assert.equal(mod.readArg({ args: { text: key => (key === 'description' ? '描述' : undefined) } }, 'description'), '描述')
   assert.equal(mod.readArg({ argsRaw: JSON.stringify({ prompt: 'P', description: 'D' }) }, 'prompt'), 'P')
   assert.equal(mod.readArg({}, 'prompt'), '')
-  assert.equal(mod.formatDuration(500), '500ms')
-  assert.equal(mod.formatDuration(1500), '1.5s')
-  assert.equal(mod.formatDuration(65_000), '1m 5s')
-  const query = mod.buildRunsQuery({ label: '读取 文件', cwd: '/work/a', promptHash: '', limit: 5 })
-  assert.equal(query, '/plugin/dsh-subagent-doubao/runs?label=%E8%AF%BB%E5%8F%96%20%E6%96%87%E4%BB%B6&cwd=%2Fwork%2Fa&limit=5')
-  const nearest = mod.pickNearestRun([
-    { id: 'old', startedAt: 1000 },
-    { id: 'near', startedAt: 1950 },
-    { id: 'new', startedAt: 5000 },
-  ], 2000)
-  assert.equal(nearest.id, 'near')
-
-  // 第一步精确查询为空时，自动放宽到 label + cwd
-  const fetchMock = createFetchMock(async (url) => {
-    if (url.includes('promptHash=')) return createJsonResponse({ ok: true, runs: [] })
-    return createJsonResponse({ ok: true, runs: [{ id: 'run-9', startedAt: 1900 }] })
-  })
-  const mod2 = loadClientModule(harness.React, { fetch: fetchMock })
-  const found = await mod2.findRunForCall({ label: 'L', cwd: '/w', promptHash: 'abcd1234' }, 2000)
-  assert.equal(found.id, 'run-9')
-  assert.equal(fetchMock.calls.length, 2)
-  assert.match(fetchMock.calls[0].url, /promptHash=abcd1234/)
-  assert.doesNotMatch(fetchMock.calls[1].url, /promptHash=/)
 })
 
-test('TraceTimeline 渲染助手文本、工具入参/输出与错误状态', () => {
+test('subagent_doubao 工具卡片只显示描述与状态，不再请求调用链接口', async () => {
   const harness = createReactHarness()
-  const mod = loadClientModule(harness.React)
-  const tree = mod.TraceTimeline({ run: SAMPLE_RUN })
-  const text = textOf(tree)
-  assert.match(text, /已完成/)
-  assert.match(text, /模型 seed-2-2-preview/)
-  assert.match(text, /工具 2 次/)
-  assert.match(text, /我先读取文件。/)
-  assert.match(text, /read_file/)
-  assert.match(text, /a\.txt/)
-  assert.match(text, /hello/)
-  assert.match(text, /bash/)
-  assert.match(text, /错误输出/)
-  assert.match(text, /boom/)
-  assert.equal(findNode(tree, node => node.props && node.props.open !== undefined), undefined)
-})
-
-test('subagent_doubao 工具卡片：加载调用链并点击展开时间线', async () => {
-  const harness = createReactHarness()
-  const mod = loadClientModule(harness.React, { fetch: createTraceFetch() })
+  const fetchMock = defaultFetch()
+  const mod = loadClientModule(harness.React, { fetch: fetchMock })
   const block = {
     callId: 'call-xyz',
     time: 1200,
@@ -927,45 +852,50 @@ test('subagent_doubao 工具卡片：加载调用链并点击展开时间线', a
   }
   harness.mount(mod.DoubaoSubagentToolView, { phase: 'result', block, cwd: '/work/a' })
   await flush(20)
-  let tree = harness.getTree()
-  let text = textOf(tree)
+  const tree = harness.getTree()
+  const text = textOf(tree)
   assert.match(text, /豆包子智能体/)
   assert.match(text, /读取文件/)
-  assert.match(text, /已完成 · 2 个工具/)
-  assert.match(text, /查看调用链/)
-  assert.doesNotMatch(text, /read_file/)
-
-  const row = findNode(tree, node => node.props && node.props.role === 'button')
-  assert.ok(row)
-  row.props.onClick()
-  await flush(20)
-  tree = harness.getTree()
-  text = textOf(tree)
-  assert.match(text, /收起调用链/)
-  assert.match(text, /read_file/)
-  assert.match(text, /hello/)
-  assert.match(text, /boom/)
+  assert.match(text, /已完成/)
+  assert.match(text, /会话面板「子智能体」/)
+  assert.doesNotMatch(text, /查看调用链|收起调用链/)
+  assert.equal(findNode(tree, node => node.props && node.props.role === 'button'), undefined)
+  assert.equal(fetchMock.calls.length, 0)
   harness.unmount()
 })
 
-test('subagent_doubao 工具卡片：查不到记录时给出说明而不是一直加载', async () => {
+test('subagent_doubao 工具卡片按阶段/错误显示运行中、准备中、失败与已取消', () => {
   const harness = createReactHarness()
-  const fetchMock = createFetchMock(async () => createJsonResponse({ ok: true, runs: [] }))
-  const mod = loadClientModule(harness.React, { fetch: fetchMock })
-  const block = {
-    callId: 'call-none',
-    time: 1000,
-    isError: false,
-    args: { text: key => (key === 'description' ? '无记录任务' : key === 'prompt' ? 'hi' : undefined) },
+  const mod = loadClientModule(harness.React)
+  const args = { text: key => (key === 'description' ? '任务' : undefined) }
+
+  const states = [
+    [{ phase: 'preparing', block: { args } }, '准备中'],
+    [{ phase: 'running', block: { args } }, '运行中'],
+    [{ phase: 'result', block: { args, isError: true } }, '失败'],
+    [{ phase: 'result', block: { args, error: { code: 'interrupted' } } }, '已取消'],
+  ]
+  for (const [props, expected] of states) {
+    harness.mount(mod.DoubaoSubagentToolView, props)
+    const text = textOf(harness.getTree())
+    assert.match(text, /任务/)
+    assert.match(text, new RegExp(expected))
+    harness.unmount()
   }
-  harness.mount(mod.DoubaoSubagentToolView, { phase: 'result', block, cwd: '/work/a' })
+})
+
+test('设置页不再渲染「最近调用链」区块，也不请求 /runs', async () => {
+  const harness = createReactHarness()
+  const fetchMock = defaultFetch()
+  const mod = loadClientModule(harness.React, { fetch: fetchMock })
+  assert.equal(mod.RecentTraceRuns, undefined)
+  assert.equal(mod.TraceTimeline, undefined)
+  assert.equal(mod.RUNS_PATH, undefined)
+  const scope = createScope()
+  harness.mount(mod.SettingsForm, { settingsScope: scope })
   await flush(20)
-  let tree = harness.getTree()
-  assert.match(textOf(tree), /无记录任务/)
-  const row = findNode(tree, node => node.props && node.props.role === 'button')
-  row.props.onClick()
-  await flush(20)
-  tree = harness.getTree()
-  assert.match(textOf(tree), /未找到调用链记录/)
+  const text = textOf(harness.getTree())
+  assert.doesNotMatch(text, /最近调用链/)
+  assert.ok(fetchMock.calls.every(call => !String(call.url).includes('/runs')))
   harness.unmount()
 })

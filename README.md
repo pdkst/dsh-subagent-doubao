@@ -72,12 +72,12 @@ DeepSeek 看到的工具参数：
 | `prompt` | 是 | 给豆包的**完整、自包含**任务说明；豆包看不到当前 DeepSeek 对话 |
 | `name` | 否 | 子智能体名称（小写字母、数字、连字符）；省略时自动分配 `agent-N` |
 
-调用后立即返回 `started subagent <name>`，不会阻塞父智能体；豆包执行完成后，DSH 会把最终答复作为完成通知送回 DeepSeek。拿到结果后由 DeepSeek 决定下一步（汇总、修改、交付等）。
+调用后立即返回 `started subagent <name>`，不会阻塞父智能体；运行过程中调用方会话的「子智能体」分栏会出现一个可点击的豆包子智能体条目，点开即可像 DSH 其他子智能体一样查看只读子会话（任务提示词、助手文本、工具调用入参与输出、错误诊断）。豆包执行完成后，插件会把最终答复作为完成通知送回 DeepSeek。拿到结果后由 DeepSeek 决定下一步（汇总、修改、交付等）。
 
 豆包是**外部一次性子智能体**：
 
 - 每次调用都启动一个新的一次性 `doubao` 任务，不复用上一轮 CLI 会话，也不支持给同一个子智能体追加消息。需要多轮时，把必要的上下文写进下一次 `prompt` 再调用即可。
-- 豆包在调用方当前工作目录中执行（`-C <cwd>`），可使用豆包 CLI 自己的文件 / 命令工具；这些工具过程不会以 DSH 工具卡片展示，也不会调用 DSH 工具。
+- 豆包在调用方当前工作目录中执行（`-C <cwd>`），可使用豆包 CLI 自己的文件 / 命令工具；这些工具过程不会出现在父对话里，也不会调用 DSH 工具，而是记录在该次调用的只读子会话中，可在会话面板「子智能体」分栏点击查看。
 - 父智能体需要把关键背景、路径、输入、输出格式和验收标准写清楚；不要让豆包去猜当前对话里有什么。
 
 ## 配置
@@ -109,16 +109,16 @@ DeepSeek 看到的工具参数：
 
 ## 实现方式
 
-`cordis.patch.yml` 在 Host 平面插入两行：
+`cordis.patch.yml` 在 Host 平面只插入一行 `dsh-subagent-doubao`（本包实现的插件），它同时负责 provider、模型工具与会话记录：
 
-1. `dsh-subagent-doubao`：本包实现的 SubagentProvider。调用时以 spawn（不经过 shell）启动：
+1. **Provider**：注册名为 `doubao`（可配置）的外部 SubagentProvider。调用时以 spawn（不经过 shell）启动：
 
    ```text
    doubao -C <cwd> -p - [--model <id>] [--effort <level>] --permission-mode <mode> --output-format stream-json [extraArgs...]
    ```
 
-   任务提示词通过 stdin 写入（`-p -`），不会出现在进程参数里。stdout 逐行输出 stream-json 事件，插件边接收边把 `system`/`assistant`/`user`/`result` 事件归并进调用链（见下文）；最终仍解析最后一个 `type: "result"` 事件，把 `result.content` 包装成 DSH 的 `ContentBlock[]`，以 `completed` / `error` / `aborted` 结束。
-2. `dsh-subagent-doubao-tool`：官方 `@deepseek-ai/dsh-tool-subagent` 行，绑定 `provider: doubao`、`toolName: subagent_doubao`、`maxDepth: provider-managed`。因此模型侧工具协议、并发/深度、完成通知与资源清理全部复用 DSH 现有实现。
+   任务提示词通过 stdin 写入（`-p -`），不会出现在进程参数里。stdout 逐行输出 stream-json 事件，插件边接收边把 `system`/`assistant`/`user`/`result` 事件翻译成子会话事件（见下文）；最终解析最后一个 `type: "result"` 事件，把 `result.content` 包装成 DSH 的 `ContentBlock[]`，以 `completed` / `error` / `aborted` 结束。
+2. **模型工具**：插件自己通过 `ctx.tools.register` 注册 `subagent_doubao`（`lib/tool.js`，schema、描述与 guidance 对齐官方 `dsh-tool-subagent`），不再挂官方 `dsh-tool-subagent` 行。原因：官方工具以 `delivery=parent` 启动外部 provider，DSH 只会在父会话目录写一条 `mode: external` 的 v3 记录，客户端把它当作不可点击的叶子。这里改为以 `delivery=caller` 启动（仍复用 SubagentManager 的容量、生命周期、取消与清理，但不写 external 目录、不自动发结算通知），等 provider 录好真实子会话后，由工具向父会话写 `version: 1, mode: "one-shot"` 的 `subagent/catalog` 记录，并由工具自己投递与官方文案一致的 `subagent-settled` 完成通知。
 
 因为豆包 CLI 自己负责工具循环与沙箱，DSH 侧不向它注入 `agentOptions`、preset、结构化输出 schema 或 DSH 工具；插件也不声明 `continuable`，不会伪装成可续聊的本地子智能体。
 
@@ -126,15 +126,17 @@ DeepSeek 看到的工具参数：
 
 模型下拉：Host 通过可选 `webServer` 服务注册 `GET /plugin/dsh-subagent-doubao/models`（沿用默认鉴权，仅同源页面可访问）。每次请求按当前配置的 `cliPath` 执行 `doubao model list --json`，逐行解析 `type: "result"` 事件里的模型条目（`id` / `name` / `is_default` / `efforts` / `default_effort`），返回 `{ ok, models, error }`；CLI 缺失、非零退出、`is_error`、空列表或超时（30 秒，终止进程组）都会转成限长错误信息，不影响子智能体主功能。Client 渲染固定的「跟随豆包 CLI 账号默认模型」空选项 + 返回的模型（带模型名与 id、CLI 默认标记）+ 当前配置值兜底项，不内置其它模型 ID。
 
-调用链（trace）：Host 半区维护一份有界的内存存储（最多 50 次运行、每次最多 100 条时间线事件；单字段保留 24,000 字符）。`assistant` 的文本块按 message id 去重，`tool_use` 与 `tool_result` 按工具调用 id 合并为一条工具记录（名称、入参、状态、输出、错误标记），`result` 记录最终状态/答复/被拒绝的权限请求；没有逐事件输出时回退读取 `result.tool_calls` 快照。查询路由为 `GET /plugin/dsh-subagent-doubao/runs`（摘要列表，支持 `label`/`cwd`/`promptHash`/`status`/`limit` 过滤）与 `GET /plugin/dsh-subagent-doubao/runs/:id`（完整时间线）。Client 半区在 `tool.call.toolview` 插槽以 `subagent_doubao` 为 key 注册自定义卡片：对话中的每次子智能体调用都可以点击「查看调用链」展开助手文本与每次工具调用的输入/输出/耗时摘要，运行中每 1 秒自动刷新；设置页底部同时提供「最近调用链」列表。父智能体拿到的仍只有最终答复，调用链不会注入父会话上下文或 DSH Trajectory。
+子会话记录（`lib/transcript.js`）：每次运行开始时，插件通过 DSH 的 `sessionData` / `sessions` 服务创建一个真实子会话（header `origin: "subagent"`、`parentSession` 指向父会话、`delegationDepth` 递增），写入 `subagent/descriptor`（`version: 3, mode: "one-shot", provider, label`）后把豆包 stream-json 事件实时翻译成标准会话事件：`user/message`（任务提示词）、连续 `assistant` 事件按步骤合并成 `assistant/message`（text / reasoning / tool-call 块）、每个 `tool_use` 追加 `tool/call`、每个 `tool_result` 追加配对的 `tool/result`（含 `sourceEventSeqs` 关联），并维护 `turn/start`、`step/start`、`step/end`、`turn/end` 边界；只有最终 `result` 没有流式助手事件时补一条助手消息；失败运行记录 `error` 诊断而不伪装成答复。结束时 flush 持久化数据、关闭句柄并 detach，留下可冷打开的只读记录。工具随后在父会话写 `mode: "one-shot"` 的 `subagent/catalog` 条目（label 为 `description`），DSH 会话面板的「子智能体」分栏会像其他本地子智能体一样显示该条目（运行中通过 `api-session/status` 标记 running），点击即打开标准只读子会话视图；对话中的 `subagent_doubao` 工具卡片只显示任务描述与运行状态，不再自定义展开调用链。录音是尽力而为的旁路：缺少相关服务或记录失败时不影响豆包任务本身，此时退回写入官方样式的 `external` 目录条目。父智能体拿到的仍只有最终答复，子会话记录不会注入父会话上下文。
+
+旧的设置页「最近调用链」、`/runs` 路由与内存 trace 存储已移除。
 
 ## 行为与限制
 
 - **默认权限**：`permissionMode: always_allow` 会允许豆包 CLI 使用其普通工具（受豆包 CLI 自己的沙箱约束）。本插件不会自动传 `--dangerously-bypass-approvals-and-sandbox`；需要时请自行评估风险并通过 `extraArgs` 显式添加。
 - **超时与取消**：DSH 中止/取消子智能体时，插件向 CLI 发送 `SIGTERM`，2 秒后仍未退出则向进程组发送 `SIGKILL`，最终以 `aborted` 结束；超时同样终止，以 `error` + 可操作诊断结束。
 - **并发**：每次调用各自启动独立进程，不内置排队；并发上限受 DSH `subagent.maxActiveSubagents`（默认 8）和豆包账号自身限制约束。大量并行调用时请留意豆包账号额度与限流。
-- **输出**：只把最终答复文本交回父智能体；CLI 内部工具调用、思考过程、stderr 日志不会进入 DSH 的对话历史或 Trajectory（调用链只单独保存在插件的内存存储中，并在自定义工具卡片/设置页查看）。失败时只附带安全、限长的错误诊断。
-- **调用链保留范围**：仅保存在当前 DSH 进程内存中，DSH 重启后清空；超出 50 次运行或单次 100 条事件上限时会淘汰最老的已结束运行/省略后续事件。`stream_event` 增量与思考块不进入时间线（只保留最终助手文本与工具调用）；入参或结果过大（CLI 标记为 truncated）时只显示截断提示。
+- **输出**：只把最终答复文本交回父智能体；CLI 内部工具调用、思考过程、stderr 日志不会进入父对话的上下文或 Trajectory，而是记录在独立的只读子会话中（在会话面板「子智能体」分栏点击查看，持久化保存在本机 DSH 会话存储中，重启后仍可打开）。失败时只附带安全、限长的错误诊断。
+- **子会话记录**：作为真实 one-shot 子会话随 DSH 会话存储持久化，可在「子智能体」分栏随时回看；`stream_event` 增量不单独记录（按步骤合并为最终助手消息与工具调用/结果）；入参或结果过大（CLI 标记为 truncated）时会追加截断提示文本。缺少 `sessionData`/`sessions` 服务或记录失败时自动退回不可点击的 `external` 目录条目，任务不受影响。
 - **模型选择**：可通过配置固定 `model` / `effort`（默认 `seed-2-2-preview` / `high`），工具调用本身不暴露按次选择模型的参数；把 `model` 或 `effort` 留空则跟随豆包 CLI 账号默认模型或模型默认档位。
 - **上下文**：不继承 DeepSeek 的对话，不是 `subagent_fork`。父智能体必须在 `prompt` 中给出完整任务。
 - **费用**：调用消耗豆包账号额度，不走 DSH 的 DeepSeek 计费。
@@ -151,21 +153,24 @@ npm test
 目录结构：
 
 ```text
-lib/index.js       Host 插件入口，注册 provider、声明设置策略、挂载模型列表路由
+lib/index.js       Host 插件入口，注册 provider、声明设置策略、挂载模型列表路由并注册 subagent_doubao 工具
 lib/provider.js    SubagentProvider 适配（能力声明、请求转换、结果映射）
 lib/cli.js         豆包 CLI 发现、参数拼装、子进程生命周期与 JSON 解析
 lib/models.js      执行 doubao model list --json 并解析模型目录
-lib/routes.js      Host HTTP 路由：/models、/runs 与 /runs/:id
-lib/trace.js       stream-json 对象切分、事件归并与有界调用链存储
+lib/routes.js      Host HTTP 路由：/models
+lib/transcript.js  把豆包运行实时记录为真实 one-shot 子会话（翻译标准会话事件）
+lib/tool.js        模型工具 subagent_doubao（caller 交付 + one-shot 目录 + 结算通知）
 lib/config.js      配置默认值、schemastery Config schema 与校验
-lib/client.js      Client 半区：设置页、最近调用链列表与 subagent_doubao 调用链工具卡片
-cordis.patch.yml   Host 插件行与 subagent_doubao 工具行
+lib/client.js      Client 半区：设置页与 subagent_doubao 紧凑工具卡片
+cordis.patch.yml   Host 插件行（provider 与工具均由插件自身注册）
 locale/            插件中心展示文案（中文 / 英文）
 icon.svg           原始插件图标
 test/              node:test 单元测试与假 CLI
 ```
 
 ## 版本记录
+
+- **0.4.0**：调用记录改为 DSH 原生子智能体体验。每次运行实时记录为真实 one-shot 子会话（`subagent/descriptor` + 标准任务/助手/工具/回合事件），在会话面板「子智能体」分栏显示可点击条目，点击即打开与 DSH 其他子智能体一致的只读子会话视图；插件改为自己注册 `subagent_doubao` 工具（`delivery=caller` + one-shot `subagent/catalog` + 自行投递 `subagent-settled` 通知），不再挂官方 `dsh-tool-subagent` 行；移除设置页「最近调用链」、`/runs` 路由、内存 trace 存储与工具卡片内展开调用链（卡片只显示描述与状态）。
 
 - **0.3.0**：支持查看豆包子智能体调用链。CLI 输出切换为 `--output-format stream-json`，捕获助手文本、工具调用（入参/输出/成功失败）与最终结果并存入有界内存存储；新增 `/runs` 与 `/runs/:id` 路由；对话中的 `subagent_doubao` 工具卡片可展开查看调用链（运行中自动刷新），设置页新增「最近调用链」列表。
 
